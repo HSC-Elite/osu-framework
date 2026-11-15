@@ -65,6 +65,16 @@ namespace osu.Framework.Graphics.Containers
 
         public string WindowTitle { get; set; } = "External Window";
 
+        /// <summary>
+        /// Invoked on the update thread when the user requests to close the external window.
+        /// Return <see langword="true"/> to block closing, or <see langword="false"/> to allow it.
+        /// </summary>
+        /// <remarks>
+        /// When <see langword="null"/>, closing is allowed.
+        /// This callback is not invoked when the container expires or is disposed programmatically.
+        /// </remarks>
+        public Func<bool>? OnExit { get; set; }
+
         public ExternalWindowContainer()
             : base(clipToRootNode: false)
         {
@@ -270,7 +280,14 @@ namespace osu.Framework.Graphics.Containers
             => new Vector2I(Math.Max(1, (int)MathF.Ceiling(size.X)), Math.Max(1, (int)MathF.Ceiling(size.Y)));
 
         private void onWindowCloseRequested()
-            => Scheduler.Add(Expire, false);
+            => Scheduler.Add(() =>
+            {
+                if (OnExit?.Invoke() == true)
+                    return;
+
+                Volatile.Read(ref windowContext)?.BeginClose();
+                Expire();
+            }, false);
 
         private void onParentChildDied(Drawable child)
         {

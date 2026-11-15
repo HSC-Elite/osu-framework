@@ -142,7 +142,7 @@ namespace osu.Framework.Platform.SDL3
 
         private void onCloseRequested()
         {
-            if (Interlocked.Exchange(ref isClosing, 1) == 0)
+            if (!IsClosing)
                 CloseRequested?.Invoke();
         }
 
