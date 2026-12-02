@@ -78,6 +78,25 @@ namespace osu.Framework.Input
         /// </summary>
         public readonly InputState CurrentState;
 
+        private bool applyingSyntheticInput;
+
+        /// <summary>
+        /// Applies an input to this manager on the update thread without moving the native cursor.
+        /// </summary>
+        public void ApplySyntheticInput(IInput input)
+        {
+            bool wasApplying = applyingSyntheticInput;
+            applyingSyntheticInput = true;
+            try
+            {
+                input.Apply(CurrentState, this);
+            }
+            finally
+            {
+                applyingSyntheticInput = wasApplying;
+            }
+        }
+
         /// <summary>
         /// The <see cref="Drawable"/> which is currently being dragged. null if none is.
         /// </summary>
@@ -665,7 +684,7 @@ namespace osu.Framework.Input
             hoveredDrawables.Clear();
 
             // New drawables shouldn't be hovered if the cursor isn't in the window
-            if (HandleHoverEvents)
+            if (HandleHoverEvents || applyingSyntheticInput)
             {
                 // First, we need to construct hoveredDrawables for the current frame
                 foreach (Drawable d in PositionalInputQueue)
@@ -961,10 +980,13 @@ namespace osu.Framework.Input
             var state = e.State;
             var mouse = state.Mouse;
 
-            foreach (var h in InputHandlers)
+            if (!applyingSyntheticInput)
             {
-                if (h.Enabled.Value && h is INeedsMousePositionFeedback handler)
-                    handler.FeedbackMousePositionChange(mouse.Position, h == mouseSource);
+                foreach (var h in InputHandlers)
+                {
+                    if (h.Enabled.Value && h is INeedsMousePositionFeedback handler)
+                        handler.FeedbackMousePositionChange(mouse.Position, h == mouseSource);
+                }
             }
 
             handleMouseMove(state, e.LastPosition);

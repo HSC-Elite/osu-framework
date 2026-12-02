@@ -144,6 +144,18 @@ namespace osu.Framework.Input
         {
         }
 
+        /// <summary>
+        /// Delivers committed text to the active text input session on the update thread.
+        /// </summary>
+        public bool TrySubmitText(string text)
+        {
+            if (Volatile.Read(ref activationCounter) <= 0 || ImeActive)
+                return false;
+
+            TriggerTextInput(text);
+            return true;
+        }
+
         protected void TriggerTextInput(string text)
         {
             OnTextInput?.Invoke(text);

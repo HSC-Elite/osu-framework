@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Graphics.Primitives;
@@ -16,6 +17,7 @@ using osu.Framework.Input.Handlers;
 using osu.Framework.Platform;
 using osu.Framework.Platform.SDL3;
 using osuTK;
+using ScreenshotImage = SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>;
 
 namespace osu.Framework.Graphics.Containers
 {
@@ -41,6 +43,8 @@ namespace osu.Framework.Graphics.Containers
         internal override bool DrawToMainBackbuffer => false;
 
         private Vector2? presentationFrameBufferSize;
+        private IFrameBuffer? lastPresentedFrameBuffer;
+        private AuxiliaryWindowContext? lastPresentedWindow;
 
         internal override Vector2? PresentationFrameBufferSize => presentationFrameBufferSize;
 
@@ -59,9 +63,55 @@ namespace osu.Framework.Graphics.Containers
         }
 
         internal override void OnFrameBufferDrawn(IFrameBuffer frameBuffer)
-            => presentationRenderer.SetAuxiliaryPresentationSource(frameBuffer);
+        {
+            lastPresentedFrameBuffer = frameBuffer;
+            lastPresentedWindow = Volatile.Read(ref windowContext);
+            presentationRenderer.SetAuxiliaryPresentationSource(frameBuffer);
+        }
+
+        /// <summary>
+        /// Captures the content framebuffer of the external window. The caller owns the image.
+        /// </summary>
+        public async Task<ScreenshotImage> TakeScreenshotAsync(CancellationToken cancellationToken = default)
+        {
+            var context = Volatile.Read(ref windowContext);
+            if (context == null || context.IsClosing)
+                throw new InvalidOperationException("The external window is not open.");
+
+            var completion = new TaskCompletionSource<ScreenshotImage>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var token = timeout.Token;
+            using var registration = token.Register(() => completion.TrySetCanceled(token));
+
+            host.DrawThread.Scheduler.Add(() =>
+            {
+                if (completion.Task.IsCompleted)
+                    return;
+
+                try
+                {
+                    if (Volatile.Read(ref windowContext) != context || context.IsClosing || lastPresentedWindow != context || lastPresentedFrameBuffer == null)
+                        throw new InvalidOperationException("The external window does not have a rendered frame yet.");
+
+                    var image = host.Renderer.ExtractFrameBufferData(lastPresentedFrameBuffer)
+                                ?? throw new InvalidOperationException("The renderer could not capture the external window.");
+
+                    if (!completion.TrySetResult(image))
+                        image.Dispose();
+                }
+                catch (Exception error)
+                {
+                    completion.TrySetException(error);
+                }
+            });
+
+            return await completion.Task.ConfigureAwait(false);
+        }
 
         protected override Container<Drawable> Content => inputManager;
+
+        public bool IsExternalWindowOpen => Volatile.Read(ref windowContext) is { IsClosing: false };
 
         public string WindowTitle { get; set; } = "External Window";
 
